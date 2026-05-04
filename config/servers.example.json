@@ -1,0 +1,25 @@
+{
+  "defaults": {
+    "event_channel": "admin-log",
+    "events": {
+      "server.online": true,
+      "server.offline": true,
+      "player.join": true,
+      "player.leave": true
+    }
+  },
+  "servers": [
+    {
+      "id": "dev",
+      "label": "DEV",
+      "enabled": true,
+      "event_channel": "admin-log"
+    },
+    {
+      "id": "prod",
+      "label": "PROD",
+      "enabled": true,
+      "event_channel": "etat-du-serveur"
+    }
+  ]
+}

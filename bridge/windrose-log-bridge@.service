@@ -1,0 +1,14 @@
+[Unit]
+Description=Windrose Discord log bridge (%i)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/windrose-discord-bot/%i.env
+ExecStart=/usr/local/lib/windrose-discord-bot/windrose_log_bridge.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
