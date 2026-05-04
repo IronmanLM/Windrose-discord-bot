@@ -17,6 +17,7 @@ Le projet est volontairement centre sur une base stable :
 - permet de suivre plusieurs serveurs avec un seul bot
 - expose `/sync_structure` pour creer ou resynchroniser la structure Discord
 - expose `/server_blueprint` pour verifier la structure et les serveurs suivis
+- expose `/verifier_serveur` pour controler l'etat d'un serveur et la version du jeu
 
 ## Architecture
 
@@ -51,11 +52,12 @@ Chaque serveur peut :
 - publier dans son propre salon
 - avoir son propre label
 - activer ou couper certains evenements
+- verifier et redemarrer la mise a jour du jeu via un agent de controle
 
 ## Documentation
 
-- [Installation](</home/mikael/windrose/docs/INSTALL.md>)
-- [Fonctionnalites](</home/mikael/windrose/docs/FEATURES.md>)
+- [Installation](docs/INSTALL.md)
+- [Fonctionnalites](docs/FEATURES.md)
 
 ## Configuration des serveurs
 
@@ -88,6 +90,8 @@ Exemple minimal :
   ]
 }
 ```
+
+Le nom du serveur Discord, les salons et les labels restent personnalisables par l'admin.
 
 ## Variables d'environnement utiles
 

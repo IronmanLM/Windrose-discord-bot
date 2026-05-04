@@ -15,6 +15,8 @@ Copiez `.env.example` vers `.env` puis remplissez :
 - `DISCORD_TOKEN`
 - `DISCORD_GUILD_ID`
 - `BOT_SERVERS_CONFIG`
+- `CONTROL_API_BASE_URL`
+- `CONTROL_API_TOKEN`
 
 ### Configuration serveurs
 
@@ -46,6 +48,7 @@ python /home/mikael/windrose/discord_bot/main.py
 docker build -t windrose-discord-bot:latest /home/mikael/windrose
 docker run -d \
   --name discord-bot \
+  --add-host host.docker.internal:host-gateway \
   --env-file /home/mikael/windrose/.env \
   -v /home/mikael/windrose/config:/app/config:ro \
   windrose-discord-bot:latest
@@ -111,4 +114,81 @@ Exemple :
 systemctl enable --now windrose-log-bridge@dev
 systemctl enable --now windrose-log-bridge@prod
 systemctl enable --now windrose-log-bridge@event
+```
+
+## 4. Agent de controle
+
+La commande `/verifier_serveur` passe par un agent de controle cote hote.
+
+### Fichiers a installer
+
+- `control/windrose_control_agent.py`
+- `control/windrose-control-agent.service`
+
+### Variables d'environnement de l'agent
+
+Fichier :
+
+- `/etc/windrose-discord-bot/control.env`
+
+Exemple :
+
+```env
+WINDROSE_CONTROL_TOKEN=change_me
+WINDROSE_CONTROL_CONFIG=/etc/windrose-discord-bot/control.json
+WINDROSE_CONTROL_BIND=0.0.0.0
+WINDROSE_CONTROL_PORT=8791
+WINDROSE_CONTROL_TIMEOUT_SECONDS=180
+WINDROSE_CONTROL_POLL_INTERVAL_SECONDS=5
+```
+
+### Configuration docker
+
+Exemple :
+
+```json
+{
+  "servers": [
+    {
+      "id": "prod",
+      "control": {
+        "backend": "docker",
+        "container_name": "windrose-enligne2",
+        "app_id": 4129620,
+        "appmanifest_path": "/home/steam/windrose/WindowsServer/steamapps/appmanifest_4129620.acf"
+      }
+    }
+  ]
+}
+```
+
+### Configuration hors Docker
+
+Exemple :
+
+```json
+{
+  "servers": [
+    {
+      "id": "prod",
+      "control": {
+        "backend": "command",
+        "running_command": "/usr/local/bin/windrose-status prod",
+        "installed_build_command": "/usr/local/bin/windrose-build-installed prod",
+        "latest_build_command": "/usr/local/bin/windrose-build-latest prod",
+        "update_command": "/usr/local/bin/windrose-update prod",
+        "restart_command": "/usr/local/bin/windrose-restart prod"
+      }
+    }
+  ]
+}
+```
+
+### Activation
+
+```bash
+install -D -m 0755 control/windrose_control_agent.py /usr/local/lib/windrose-discord-bot/windrose_control_agent.py
+install -D -m 0644 control/windrose-control-agent.service /etc/systemd/system/windrose-control-agent.service
+systemctl daemon-reload
+systemctl enable --now windrose-control-agent.service
 ```

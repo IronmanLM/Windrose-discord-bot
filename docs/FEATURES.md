@@ -47,6 +47,28 @@ Desactivation :
 
 - `ENABLE_STRUCTURE_COMMANDS=false`
 
+### Commande de verification serveur
+
+Role :
+
+- permet a un membre de demander un controle du serveur ;
+- verifie si le conteneur est en ligne ;
+- compare la version du jeu installee a la derniere version du jeu disponible ;
+- publie le resultat dans le salon du serveur ;
+- si le serveur n'est pas a jour, declenche une mise a jour via redemarrage.
+
+Activation :
+
+- activer `control.enabled` pour le serveur dans `servers.json`
+- definir `CONTROL_API_BASE_URL`
+- definir `CONTROL_API_TOKEN`
+- configurer un agent de controle cote hote
+
+Desactivation :
+
+- mettre `control.enabled` a `false`
+- ou couper l'agent de controle
+
 ## Fonctionnalites par serveur
 
 Chaque serveur defini dans `servers.json` peut :

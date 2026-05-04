@@ -136,8 +136,13 @@ def read_new_lines(state: dict[str, Any]) -> list[str]:
     offset = int(state.get("offset", 0))
     inode = state.get("inode")
 
-    if inode != stat.st_ino or offset > stat.st_size:
-        offset = 0
+    # When the log file appears for the first time, rotates, or is truncated after
+    # a restart, start from the end of the current file. This avoids replaying the
+    # whole historical log backlog into Discord.
+    if inode is None or inode != stat.st_ino or offset > stat.st_size:
+        state["offset"] = stat.st_size
+        state["inode"] = stat.st_ino
+        return []
 
     with LOG_PATH.open("r", encoding="utf-8", errors="replace") as handle:
         handle.seek(offset)

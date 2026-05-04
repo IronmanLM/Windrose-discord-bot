@@ -13,13 +13,27 @@
       "id": "dev",
       "label": "DEV",
       "enabled": true,
-      "event_channel": "admin-log"
+      "event_channel": "admin-serveur",
+      "control": {
+        "enabled": true,
+        "backend": "docker",
+        "container_name": "windrose-new",
+        "app_id": 4129620,
+        "appmanifest_path": "/home/steam/windrose/WindowsServer/steamapps/appmanifest_4129620.acf"
+      }
     },
     {
       "id": "prod",
       "label": "PROD",
       "enabled": true,
-      "event_channel": "etat-du-serveur"
+      "event_channel": "etat-du-serveur",
+      "control": {
+        "enabled": true,
+        "backend": "docker",
+        "container_name": "windrose-enligne2",
+        "app_id": 4129620,
+        "appmanifest_path": "/home/steam/windrose/WindowsServer/steamapps/appmanifest_4129620.acf"
+      }
     }
   ]
 }

@@ -7,7 +7,8 @@ import os
 from typing import Any
 
 import discord
-from aiohttp import web
+from aiohttp import ClientSession, web
+from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
 
@@ -19,6 +20,7 @@ load_dotenv()
 
 WEBHOOK_BIND = os.environ.get("BOT_WEBHOOK_BIND", "0.0.0.0")
 WEBHOOK_PORT = int(os.environ.get("BOT_WEBHOOK_PORT", "8787"))
+SERVER_CHECK_TIMEOUT_SECONDS = int(os.environ.get("SERVER_CHECK_TIMEOUT_SECONDS", "180"))
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SERVERS_CONFIG_PATH = os.environ.get("BOT_SERVERS_CONFIG", os.path.join(ROOT_DIR, "config", "servers.json"))
 ENABLE_WEBHOOK_SERVER = os.environ.get("ENABLE_WEBHOOK_SERVER", "true").lower() in {"1", "true", "yes", "on"}
@@ -28,6 +30,8 @@ ENABLE_STRUCTURE_COMMANDS = os.environ.get("ENABLE_STRUCTURE_COMMANDS", "true").
     "yes",
     "on",
 }
+CONTROL_API_BASE_URL = os.environ.get("CONTROL_API_BASE_URL", "").rstrip("/")
+CONTROL_API_TOKEN = os.environ.get("CONTROL_API_TOKEN", "").strip()
 KNOWN_EVENT_NAMES = {
     "server.online",
     "server.offline",
@@ -180,6 +184,23 @@ def server_label(server_id: str, server_cfg: dict[str, Any]) -> str:
     return str(server_cfg.get("label", "")).strip() or server_id.upper()
 
 
+def control_enabled(server_cfg: dict[str, Any]) -> bool:
+    control = server_cfg.get("control", {})
+    return bool(isinstance(control, dict) and control.get("enabled", False) and CONTROL_API_BASE_URL and CONTROL_API_TOKEN)
+
+
+SERVER_CHOICES = [
+    app_commands.Choice(name="Tous les serveurs", value="all"),
+    *[
+        app_commands.Choice(
+            name=f"{server_label(server_id, server_cfg)} ({server_id})",
+            value=server_id,
+        )
+        for server_id, server_cfg in SERVER_CONFIG["servers"].items()
+    ],
+]
+
+
 def format_event_message(event_name: str, event: dict[str, Any], server_id: str, server_cfg: dict[str, Any]) -> str:
     label = server_label(server_id, server_cfg)
     server_name = str(event.get("serverName", "Windrose")).strip() or "Windrose"
@@ -229,6 +250,32 @@ def format_event_message(event_name: str, event: dict[str, Any], server_id: str,
     return json.dumps(event, ensure_ascii=False)
 
 
+def format_server_check_message(server_id: str, server_cfg: dict[str, Any], payload: dict[str, Any]) -> str:
+    label = server_label(server_id, server_cfg)
+    action_taken = str(payload.get("actionTaken", "") or "").strip()
+    details = [
+        f"**[{label}] Verification du serveur**",
+        bullet("Serveur en ligne", "Oui" if payload.get("running") else "Non"),
+        bullet("Version du jeu installee", f"`{payload.get('installedBuildId', 'inconnue')}`"),
+        bullet("Derniere version du jeu", f"`{payload.get('latestBuildId', 'inconnue')}`"),
+        bullet("Jeu a jour", "Oui" if payload.get("upToDate") else "Non"),
+    ]
+    if action_taken == "restart_for_update":
+        details.append("Le jeu n'etait pas a jour. La mise a jour est lancee et le serveur redemarre.")
+    elif action_taken == "start_for_update":
+        details.append("Le jeu n'etait pas a jour. Le serveur et sa mise a jour sont relances.")
+    elif action_taken == "update_command_then_restart":
+        details.append("Le jeu n'etait pas a jour. La commande de mise a jour a ete lancee puis le serveur a ete redemarre.")
+
+    if action_taken and not payload.get("upToDate", False):
+        details.append(bullet("Serveur apres action", "Oui" if payload.get("finalRunning") else "Non"))
+        details.append(bullet("Version du jeu apres action", f"`{payload.get('finalInstalledBuildId', 'inconnue')}`"))
+        details.append(bullet("Jeu a jour apres action", "Oui" if payload.get("finalUpToDate") else "Non"))
+        if payload.get("finalCheckTimedOut"):
+            details.append("La verification finale a depasse le delai d'attente. Le serveur est peut-etre encore en cours de demarrage.")
+    return "\n".join(details)
+
+
 async def send_event_to_channel(guild: discord.Guild, channel_name: str, message: str) -> None:
     channel = discord.utils.get(guild.text_channels, name=channel_name)
     if channel is None:
@@ -245,16 +292,21 @@ class WindroseDiscordBot(commands.Bot):
         super().__init__(command_prefix=command_prefix, intents=intents)
         self.guild_id = guild_id
         self.webhook_runner: web.AppRunner | None = None
+        self.http_session: ClientSession | None = None
 
     async def setup_hook(self) -> None:
         guild_obj = discord.Object(id=self.guild_id)
         self.tree.copy_global_to(guild=guild_obj)
         synced = await self.tree.sync(guild=guild_obj)
         LOG.info("Synced %s command(s) to guild %s", len(synced), self.guild_id)
+        self.http_session = ClientSession()
         if ENABLE_WEBHOOK_SERVER:
             await self.start_webhook_server()
 
     async def close(self) -> None:
+        if self.http_session is not None:
+            await self.http_session.close()
+            self.http_session = None
         if self.webhook_runner is not None:
             await self.webhook_runner.cleanup()
             self.webhook_runner = None
@@ -325,6 +377,27 @@ async def handle_windrose_event(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
     return web.json_response({"ok": True})
+
+
+async def request_server_check(bot_obj: WindroseDiscordBot, server_id: str) -> dict[str, Any]:
+    if bot_obj.http_session is None:
+        raise RuntimeError("Session HTTP indisponible")
+    url = f"{CONTROL_API_BASE_URL}/servers/{server_id}/check"
+    headers = {"Authorization": f"Bearer {CONTROL_API_TOKEN}"}
+    timeout = SERVER_CHECK_TIMEOUT_SECONDS + 30
+    async with bot_obj.http_session.post(url, headers=headers, timeout=timeout) as response:
+        payload = await response.json()
+        if response.status >= 400:
+            raise RuntimeError(payload.get("error", f"HTTP {response.status}"))
+        return payload
+
+
+def controllable_servers() -> list[tuple[str, dict[str, Any]]]:
+    return [
+        (server_id, server_cfg)
+        for server_id, server_cfg in SERVER_CONFIG["servers"].items()
+        if control_enabled(server_cfg)
+    ]
 
 
 async def ensure_roles(guild: discord.Guild) -> tuple[dict[str, discord.Role], list[str]]:
@@ -515,6 +588,63 @@ async def server_blueprint(interaction: discord.Interaction) -> None:
         lines.append(f"- {server_id} ({label}) -> #{channel_name}")
 
     await interaction.response.send_message("\n".join(lines), ephemeral=True)
+
+
+@bot.tree.command(
+    name="verifier_serveur",
+    description="Verifie l etat d un serveur et la version du jeu, puis met a jour si besoin.",
+    guild=discord.Object(id=int(os.environ["DISCORD_GUILD_ID"])),
+)
+@app_commands.choices(serveur=SERVER_CHOICES)
+async def verifier_serveur(
+    interaction: discord.Interaction,
+    serveur: app_commands.Choice[str],
+) -> None:
+    await interaction.response.defer(ephemeral=True, thinking=True)
+
+    guild = interaction.guild
+    if guild is None:
+        guild = bot.get_guild(bot.guild_id)
+    if guild is None:
+        guild = await bot.fetch_guild(bot.guild_id)
+
+    if serveur.value == "all":
+        targets = controllable_servers()
+        if not targets:
+            await interaction.followup.send(
+                "Aucun serveur avec verification distante active.",
+                ephemeral=True,
+            )
+            return
+    else:
+        try:
+            resolved_server_id, server_cfg = resolve_server_config(serveur.value)
+        except Exception:
+            await interaction.followup.send("Serveur inconnu.", ephemeral=True)
+            return
+        if not control_enabled(server_cfg):
+            await interaction.followup.send(
+                "La verification distante n'est pas active pour ce serveur.",
+                ephemeral=True,
+            )
+            return
+        targets = [(resolved_server_id, server_cfg)]
+
+    checked: list[str] = []
+    for target_server_id, target_server_cfg in targets:
+        payload = await request_server_check(bot, target_server_id)
+        channel_name = resolve_channel_name(target_server_cfg, "server.online")
+        await send_event_to_channel(
+            guild,
+            channel_name,
+            format_server_check_message(target_server_id, target_server_cfg, payload),
+        )
+        checked.append(target_server_id)
+
+    await interaction.followup.send(
+        f"Verification terminee pour {', '.join(f'`{name}`' for name in checked)}.",
+        ephemeral=True,
+    )
 
 
 async def main() -> None:

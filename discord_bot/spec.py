@@ -2,7 +2,7 @@ from __future__ import annotations
 
 
 GUILD_SPEC = {
-    "name": "La Flotte du Vent",
+    "name": "Serveur Windrose",
     "roles": [
         {
             "name": "Admin",
